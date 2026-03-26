@@ -1,0 +1,42 @@
+# Environment
+.env
+*.env
+.env.template
+.env.test
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Eval outputs
+evaluation/logs/
+evaluation/results/
+
+# Node
+node_modules/
+dist/
+.vite/
+
+# ChromaDB
+chroma_db/
+*.sqlite3
+
+# IDE
+.vscode/
+.idea/
+*.swp
+
+# Medusa store — separate project, not part of agent
+my-store/
+
+# Python virtual environment
+venv/
+
+# Node modules
+node_modules/
+frontend/node_modules/
+
+# Seed script (contains logic tied to local setup)
+seed-orders.js

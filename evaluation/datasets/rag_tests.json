@@ -1,0 +1,92 @@
+[
+  {
+    "id": "RAG001",
+    "query": "what is your return policy",
+    "expected_doc_prefix": "return_policy",
+    "expected_keywords": ["30 days", "original condition", "tags"]
+  },
+  {
+    "id": "RAG002",
+    "query": "how many days do I have to return an item",
+    "expected_doc_prefix": "return_policy",
+    "expected_keywords": ["30 days"]
+  },
+  {
+    "id": "RAG003",
+    "query": "can I return a worn item",
+    "expected_doc_prefix": "return_policy",
+    "expected_keywords": ["unworn", "original condition"]
+  },
+  {
+    "id": "RAG004",
+    "query": "what items cannot be returned",
+    "expected_doc_prefix": "return_policy",
+    "expected_keywords": ["final sale"]
+  },
+  {
+    "id": "RAG005",
+    "query": "how long does shipping take",
+    "expected_doc_prefix": "shipping_policy",
+    "expected_keywords": ["5-7 business days", "standard"]
+  },
+  {
+    "id": "RAG006",
+    "query": "is shipping free",
+    "expected_doc_prefix": "shipping_policy",
+    "expected_keywords": ["free", "999"]
+  },
+  {
+    "id": "RAG007",
+    "query": "do you ship internationally",
+    "expected_doc_prefix": "shipping_policy",
+    "expected_keywords": ["International", "not available"]
+  },
+  {
+    "id": "RAG008",
+    "query": "how long will my refund take",
+    "expected_doc_prefix": "refund_policy",
+    "expected_keywords": ["5-7 business days"]
+  },
+  {
+    "id": "RAG009",
+    "query": "how will I get my refund",
+    "expected_doc_prefix": "refund_policy",
+    "expected_keywords": ["original payment method"]
+  },
+  {
+    "id": "RAG010",
+    "query": "what happens with refund for cash on delivery order",
+    "expected_doc_prefix": "refund_policy",
+    "expected_keywords": ["cash on delivery", "store credit"]
+  },
+  {
+    "id": "RAG011",
+    "query": "express delivery available",
+    "expected_doc_prefix": "shipping_policy",
+    "expected_keywords": ["Express", "2-3"]
+  },
+  {
+    "id": "RAG012",
+    "query": "return shipping cost who pays",
+    "expected_doc_prefix": "return_policy",
+    "expected_keywords": ["Return shipping", "customer"]
+  },
+  {
+    "id": "RAG013",
+    "query": "can I exchange instead of return",
+    "expected_doc_prefix": "return_policy",
+    "expected_keywords": ["Exchanges", "not directly supported"]
+  },
+  {
+    "id": "RAG014",
+    "query": "when are orders processed",
+    "expected_doc_prefix": "shipping_policy",
+    "expected_keywords": ["Monday", "business day"]
+  },
+  {
+    "id": "RAG015",
+    "query": "I did not receive my refund after 7 days",
+    "expected_doc_prefix": "refund_policy",
+    "expected_keywords": ["7 business days", "contact support"]
+  }
+]
