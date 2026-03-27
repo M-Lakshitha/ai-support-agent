@@ -28,7 +28,7 @@ from backend.medusa.client        import MedusaClient
 from backend.conversation.manager import ConversationManager
 from backend.detection.detector   import IntentDetector
 from backend.security.validator   import validate_message
-from backend.routing.router       import route as router_route, Route
+from backend.routing.router       import route as router_route, Route, SMALL_TALK_RESPONSES
 from backend.rag.pipeline         import RAGPipeline
 from backend.tools.executor       import ToolExecutor
 from backend.response.generator   import ResponseGenerator
@@ -100,17 +100,36 @@ class ChatResponse(BaseModel):
 
 _rate_store: dict[str, list[float]] = {}
 RATE_LIMIT = int(os.getenv("RATE_LIMIT_PER_MINUTE", "30"))
+SESSION_RATE_LIMIT = 10  # max messages per session per minute
 
 
-def check_rate_limit(user_id: str) -> bool:
+def check_rate_limit(user_id: str, session_id: str) -> tuple[bool, str]:
+    """
+    Two-level rate limiting:
+    1. Per user per minute — prevents one user hammering the API
+    2. Per session per minute — prevents conversation flooding
+    Returns (is_allowed, reason)
+    """
     now = time.time()
-    window = _rate_store.get(user_id, [])
-    window = [t for t in window if now - t < 60]
-    if len(window) >= RATE_LIMIT:
-        return False
-    window.append(now)
-    _rate_store[user_id] = window
-    return True
+
+    # User-level limit
+    user_window = _rate_store.get(user_id, [])
+    user_window = [t for t in user_window if now - t < 60]
+    if len(user_window) >= RATE_LIMIT:
+        return False, "user_rate_limit"
+    user_window.append(now)
+    _rate_store[user_id] = user_window
+
+    # Session-level limit
+    session_key = f"session_{session_id}"
+    sess_window = _rate_store.get(session_key, [])
+    sess_window = [t for t in sess_window if now - t < 60]
+    if len(sess_window) >= SESSION_RATE_LIMIT:
+        return False, "session_rate_limit"
+    sess_window.append(now)
+    _rate_store[session_key] = sess_window
+
+    return True, ""
 
 
 # ── Main chat endpoint ────────────────────────────────────────────────────────
@@ -121,8 +140,10 @@ async def chat(req: ChatRequest):
     llm_calls  = 0
 
     # ── Rate limit ─────────────────────────────────────────────────────────
-    if not check_rate_limit(req.user_id):
-        raise HTTPException(429, "Too many requests. Please wait a moment.")
+    session = conv_mgr.get_or_create(req.session_id, req.user_id)
+    allowed, limit_reason = check_rate_limit(req.user_id, session.session_id)
+    if not allowed:
+        raise HTTPException(429, f"Too many requests ({limit_reason}). Please wait a moment.")
 
     # ── Security: validate + sanitize input ───────────────────────────────
     validation = validate_message(req.message)
@@ -130,16 +151,13 @@ async def chat(req: ChatRequest):
         if validation.rejection_reason == "prompt_injection":
             return ChatResponse(
                 response=responder.injection_blocked_message(),
-                session_id=req.session_id or "new",
+                session_id=session.session_id,
                 intent="OUT_OF_SCOPE",
                 route="BLOCKED",
             )
         raise HTTPException(400, "Invalid message")
 
     message = validation.sanitized_message
-
-    # ── Session ────────────────────────────────────────────────────────────
-    session = conv_mgr.get_or_create(req.session_id, req.user_id)
     conv_mgr.add_user_message(session, message)
 
     # ── Detection (1 LLM call) ────────────────────────────────────────────
@@ -171,13 +189,21 @@ async def chat(req: ChatRequest):
     confirm_prompt  = ""
     pending_idx     = -1
 
+    # ── SMALL_TALK ─────────────────────────────────────────────────────────
+    if routing.route == Route.SMALL_TALK:
+        response_text = routing.small_talk_response
+        resolved      = True  # small talk is always "resolved"
+
     # ── CLARIFY ────────────────────────────────────────────────────────────
-    if routing.route == Route.CLARIFY:
+    elif routing.route == Route.CLARIFY:
         response_text = responder.clarification(routing.clarification_msg)
 
     # ── RAG ────────────────────────────────────────────────────────────────
     elif routing.route == Route.RAG:
-        rag_result = await rag.answer(message)
+        rag_result = await rag.answer(
+            message,
+            conversation_history=conv_mgr.get_recent_history_for_prompt(session, n_turns=2),
+        )
         llm_calls += 1
         rag_hit       = rag_result.hit_above_threshold
         rag_source_ids = rag_result.source_ids

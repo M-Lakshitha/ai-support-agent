@@ -133,8 +133,27 @@ class RAGPipeline:
 
     # ── Retrieval ─────────────────────────────────────────────────────────────
 
-    async def answer(self, query: str) -> RAGResult:
-        query_embedding = self.embedding_model.encode(query).tolist()
+    async def answer(self, query: str, conversation_history: list = None) -> RAGResult:
+        """
+        Answer a policy question using RAG.
+        Steps:
+          1. Rewrite query for better retrieval
+          2. Embed rewritten query
+          3. Vector search with similarity gate
+          4. Generate grounded answer
+        """
+        # Step 1: Query rewriting
+        # Why: Raw user queries are messy and conversational.
+        # "I wore the shoes once can I return them" retrieves poorly.
+        # Rewritten: "return policy used worn items" retrieves much better.
+        # Conversation history gives context for follow-up questions like
+        # "what about damaged items?" (damaged → return policy context)
+        rewritten_query = await self._rewrite_query(query, conversation_history or [])
+        if rewritten_query != query:
+            logger.info(f"Query rewritten: '{query}' → '{rewritten_query}'")
+
+        # Step 2: Embed rewritten query
+        query_embedding = self.embedding_model.encode(rewritten_query).tolist()
 
         results = self._collection.query(
             query_embeddings=[query_embedding],
@@ -147,19 +166,17 @@ class RAGPipeline:
                 hit_above_threshold=False,
             )
 
-        chunks   = results["documents"][0]
-        ids      = results["ids"][0]
-        distances = results["distances"][0]  # ChromaDB returns distance (lower = more similar)
+        chunks    = results["documents"][0]
+        ids       = results["ids"][0]
+        distances = results["distances"][0]
 
-        # Cosine distance to similarity: similarity = 1 - distance
+        # Cosine distance → similarity
         similarities = [1.0 - d for d in distances]
 
-        # Retrieval confidence gate:
-        # If best chunk similarity is below threshold, don't attempt to answer.
-        # A low-similarity retrieval produces hallucinated or nonsensical answers.
-        # Threshold tuned via evaluation/metrics.py → evaluate_rag_threshold()
+        # Step 3: Similarity gate
+        # If best chunk similarity is below threshold, escalate instead of hallucinating.
         if similarities[0] < self.min_similarity:
-            logger.info(f"RAG similarity {similarities[0]:.3f} below threshold {self.min_similarity} — escalating")
+            logger.info(f"RAG similarity {similarities[0]:.3f} below threshold {self.min_similarity}")
             return RAGResult(
                 answer="I don't have specific information on that. Let me connect you with our support team.",
                 source_chunks=chunks,
@@ -168,6 +185,7 @@ class RAGPipeline:
                 hit_above_threshold=False,
             )
 
+        # Step 4: Generate grounded answer
         answer = await self._generate_answer(query, chunks)
 
         return RAGResult(
@@ -177,6 +195,56 @@ class RAGPipeline:
             retrieval_scores=similarities,
             hit_above_threshold=True,
         )
+
+    async def _rewrite_query(self, query: str, history: list) -> str:
+        """
+        Rewrite a conversational query into a clean retrieval query.
+        Uses last 2 turns of history for context.
+
+        Examples:
+          "what about worn items?" + history["return policy"]
+          → "return policy condition worn used items"
+
+          "how long does it take"
+          → "refund processing time duration"
+        """
+        # Only rewrite if query is short/ambiguous or history has context
+        if len(query.split()) > 8 and not history:
+            return query  # long explicit query — no rewrite needed
+
+        history_str = ""
+        if history:
+            recent = history[-4:]  # last 2 turns
+            history_str = "\n".join(
+                f"{t['role'].upper()}: {t['content'][:100]}"
+                for t in recent
+            )
+
+        prompt = f"""Convert this customer support question into a short search query (3-6 words max).
+Focus on the key concepts needed to find the answer in policy documents.
+Return ONLY the search query, nothing else.
+
+Previous conversation:
+{history_str or "(none)"}
+
+Customer question: {query}
+
+Search query:"""
+
+        try:
+            response = await client.chat.completions.create(
+                model=MODEL,
+                messages=[{"role": "user", "content": prompt}],
+                temperature=0,
+                max_tokens=30,
+            )
+            rewritten = response.choices[0].message.content.strip()
+            # Sanity check — if rewrite is too long or empty, use original
+            if not rewritten or len(rewritten.split()) > 10:
+                return query
+            return rewritten
+        except Exception:
+            return query  # fallback to original on any error
 
     async def _generate_answer(self, query: str, chunks: list[str]) -> str:
         context = "\n\n---\n\n".join(chunks)
